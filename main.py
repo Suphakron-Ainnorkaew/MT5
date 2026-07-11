@@ -166,7 +166,7 @@ def check_signal():
     # We need enough bars for features + window
     df = collector.fetch_latest(
         settings.trading.primary_timeframe,
-        bars=window_size + 250,  # extra for indicator warm-up
+        bars=window_size + 400,  # extra for indicator warm-up (~199 rows dropped)
     )
 
     if len(df) < window_size + 200:
@@ -240,6 +240,53 @@ def check_signal():
     return signal
 
 
+def _safe_check_signal():
+    """
+    Wrapper around check_signal that never lets an exception escape.
+    A crash inside the scheduled job would otherwise stop the bot silently.
+    """
+    from datetime import datetime as _dt
+
+    try:
+        check_signal()
+    except Exception as e:
+        logger.exception(f"check_signal failed (recovered, will retry next cycle): {e}")
+
+    # Heartbeat: prove the bot is alive even when no signal fires.
+    _maybe_send_heartbeat()
+
+
+_last_heartbeat_date = None
+
+
+def _maybe_send_heartbeat():
+    """Send a lightweight 'still alive' Telegram message once per day."""
+    global _last_heartbeat_date
+    from datetime import datetime as _dt
+    from alerts.telegram_bot import TelegramAlert
+
+    settings = get_settings()
+    if not settings.telegram.is_configured:
+        return
+
+    today = _dt.now().date()
+    if _last_heartbeat_date == today:
+        return
+    _last_heartbeat_date = today
+
+    try:
+        telegram = TelegramAlert(
+            bot_token=settings.telegram.bot_token,
+            chat_id=settings.telegram.chat_id,
+        )
+        telegram.send_text(
+            f"✅ Bot ยังทำงานปกติ — {_dt.now():%Y-%m-%d %H:%M} "
+            f"({settings.trading.symbol_display} {settings.trading.primary_timeframe.name})"
+        )
+    except Exception as e:
+        logger.warning(f"Heartbeat send failed: {e}")
+
+
 def run_live():
     """Start the live monitoring loop."""
     from apscheduler.schedulers.blocking import BlockingScheduler
@@ -254,17 +301,19 @@ def run_live():
     logger.info(f"  Timeframe: {settings.trading.primary_timeframe.name}")
     logger.info("="*60)
 
-    # Run once immediately
-    check_signal()
+    # Run once immediately (wrapped — a startup failure must not kill the bot)
+    _safe_check_signal()
 
     # Schedule
     scheduler = BlockingScheduler()
     scheduler.add_job(
-        check_signal,
+        _safe_check_signal,
         "interval",
         minutes=interval,
         id="signal_check",
         max_instances=1,
+        misfire_grace_time=300,
+        coalesce=True,
     )
 
     try:

@@ -108,13 +108,16 @@ class ModelSettings(BaseSettings):
     lstm_batch_size: int = 32
 
     # Signal
-    confidence_threshold: float = 0.65
+    confidence_threshold: float = Field(
+        0.60, alias="CONFIDENCE_THRESHOLD",
+        description="Min model confidence to emit a signal (0.5-1.0)"
+    )
 
     # Retraining
     retrain_interval_days: int = 7
     min_training_bars: int = 5000
 
-    model_config = {"extra": "ignore"}
+    model_config = {"env_file": "config/.env", "env_file_encoding": "utf-8", "extra": "ignore"}
 
 
 class AppSettings(BaseSettings):

@@ -3,6 +3,7 @@ Data Collector — fetches historical and live OHLCV data for USD/JPY
 using yfinance (free, no broker account needed).
 """
 
+import time
 from datetime import datetime, timedelta
 from typing import Optional, Union
 
@@ -11,6 +12,11 @@ import yfinance as yf
 from loguru import logger
 
 from config.settings import Timeframe
+
+# Network safety: never let a single download hang the whole bot.
+_DOWNLOAD_TIMEOUT = 30   # seconds per attempt
+_DOWNLOAD_RETRIES = 3    # retry a few times on transient failures
+_RETRY_BACKOFF = 5       # seconds between retries
 
 
 def _to_timeframe(tf: Union[str, Timeframe]) -> Timeframe:
@@ -96,16 +102,9 @@ class DataCollector:
             f"Fetching {self.symbol} | {timeframe.name} | {start} → {end}"
         )
 
-        df = yf.download(
-            self.symbol,
-            start=start,
-            end=end,
-            interval=interval,
-            progress=False,
-            auto_adjust=True,
-        )
+        df = self._download_with_retry(start, end, interval)
 
-        if df.empty:
+        if df is None or df.empty:
             logger.warning("No data returned from yfinance")
             return pd.DataFrame()
 
@@ -122,15 +121,17 @@ class DataCollector:
         """Convenience method: fetch the most recent *bars* of data."""
         timeframe = _to_timeframe(timeframe)
         # Rough estimate of days needed
+        # Forex trades ~5 of 7 days, so calendar days must be padded (×7/5)
+        # plus a generous buffer to survive holidays/thin yfinance responses.
         if timeframe in (Timeframe.D1, Timeframe.W1):
             days = bars * 2
         elif timeframe == Timeframe.H4:
-            days = (bars * 4) // 24 + 5
+            days = int((bars * 4) / 24 * 7 / 5) + 10
         elif timeframe == Timeframe.H1:
-            days = bars // 24 + 5
+            days = int(bars / 24 * 7 / 5) + 10
         else:
             minutes_per_bar = int(timeframe.value.replace("m", ""))
-            days = (bars * minutes_per_bar) // (60 * 24) + 3
+            days = int((bars * minutes_per_bar) / (60 * 24) * 7 / 5) + 5
 
         df = self.fetch_historical(timeframe, days=days)
         return df.tail(bars)
@@ -138,6 +139,38 @@ class DataCollector:
     # ────────────────────────────────────────────────────────────────
     # Internal helpers
     # ────────────────────────────────────────────────────────────────
+
+    def _download_with_retry(self, start: str, end: str, interval: str) -> Optional[pd.DataFrame]:
+        """
+        Download from yfinance with a hard timeout and retries so a network
+        stall can never hang the live scheduler indefinitely.
+        """
+        last_err: Optional[Exception] = None
+        for attempt in range(1, _DOWNLOAD_RETRIES + 1):
+            try:
+                df = yf.download(
+                    self.symbol,
+                    start=start,
+                    end=end,
+                    interval=interval,
+                    progress=False,
+                    auto_adjust=True,
+                    timeout=_DOWNLOAD_TIMEOUT,
+                )
+                if df is not None and not df.empty:
+                    return df
+                logger.warning(f"yfinance returned empty (attempt {attempt}/{_DOWNLOAD_RETRIES})")
+            except Exception as e:  # network errors, rate limits, etc.
+                last_err = e
+                logger.warning(
+                    f"yfinance download failed (attempt {attempt}/{_DOWNLOAD_RETRIES}): {e}"
+                )
+            if attempt < _DOWNLOAD_RETRIES:
+                time.sleep(_RETRY_BACKOFF)
+
+        if last_err is not None:
+            logger.error(f"yfinance download gave up after {_DOWNLOAD_RETRIES} attempts: {last_err}")
+        return None
 
     @staticmethod
     def _clean(df: pd.DataFrame) -> pd.DataFrame:
