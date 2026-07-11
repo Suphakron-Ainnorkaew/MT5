@@ -17,6 +17,10 @@ from pydantic_settings import BaseSettings
 
 PROJECT_ROOT = Path(__file__).parent.parent
 
+# Absolute path so .env is found no matter what the working directory is
+# (e.g. when launched by Windows Task Scheduler as SYSTEM).
+ENV_FILE = str(PROJECT_ROOT / "config" / ".env")
+
 
 class Environment(str, Enum):
     DEMO = "demo"
@@ -48,7 +52,7 @@ class TelegramSettings(BaseSettings):
     def is_configured(self) -> bool:
         return bool(self.bot_token and self.chat_id)
 
-    model_config = {"env_file": "config/.env", "env_file_encoding": "utf-8", "extra": "ignore"}
+    model_config = {"env_file": ENV_FILE, "env_file_encoding": "utf-8", "extra": "ignore"}
 
 
 class TradingSettings(BaseSettings):
@@ -64,7 +68,7 @@ class TradingSettings(BaseSettings):
     history_days: int = 720  # ~2 years (yfinance H1 limit is 730 days)
     live_interval_minutes: int = 60  # Check for signals every N minutes
 
-    model_config = {"env_file": "config/.env", "env_file_encoding": "utf-8", "extra": "ignore"}
+    model_config = {"env_file": ENV_FILE, "env_file_encoding": "utf-8", "extra": "ignore"}
 
 
 class RiskSettings(BaseSettings):
@@ -93,7 +97,7 @@ class RiskSettings(BaseSettings):
             raise ValueError("risk_per_trade must be between 0.1% and 10%")
         return v
 
-    model_config = {"env_file": "config/.env", "env_file_encoding": "utf-8", "extra": "ignore"}
+    model_config = {"env_file": ENV_FILE, "env_file_encoding": "utf-8", "extra": "ignore"}
 
 
 class ModelSettings(BaseSettings):
@@ -117,7 +121,7 @@ class ModelSettings(BaseSettings):
     retrain_interval_days: int = 7
     min_training_bars: int = 5000
 
-    model_config = {"env_file": "config/.env", "env_file_encoding": "utf-8", "extra": "ignore"}
+    model_config = {"env_file": ENV_FILE, "env_file_encoding": "utf-8", "extra": "ignore"}
 
 
 class AppSettings(BaseSettings):
@@ -142,7 +146,7 @@ class AppSettings(BaseSettings):
         for d in [self.data_dir, self.models_dir, self.logs_dir]:
             d.mkdir(parents=True, exist_ok=True)
 
-    model_config = {"env_file": "config/.env", "env_file_encoding": "utf-8", "extra": "ignore"}
+    model_config = {"env_file": ENV_FILE, "env_file_encoding": "utf-8", "extra": "ignore"}
 
 
 # ──────────────────────────────────────────────────────────────────────
